@@ -45,7 +45,8 @@ E5_QUERIES = 30
 N_SUBSET = 20                         # targets used by E3-E5
 
 # Chart palette: validated categorical slots 1-2 (blue, orange) + recessive chrome.
-C_TRAV, C_RIK, C_REF = '#257de0', '#f47230', '#9a9a9a'
+C_TRAV, C_RIK, C_RIKL, C_REF = '#257de0', '#f47230', '#6a4ce2', '#9a9a9a'
+RIK_METHODS = (('random_ik', False), ('random_ik_limits', True))  # plain GN, limit-aware GN
 INK, INK2, GRID, AXIS = '#191919', '#666666', '#e7e7e7', '#c2c2c2'
 SEQ_BLUE = LinearSegmentedColormap.from_list(
     'blue', ['#cce3fd', '#84b9f3', '#338ced', '#2370cd', '#0f4a96', '#0e3d7e'])
@@ -86,18 +87,37 @@ def git_commit():
 
 
 def make_targets(task, rng, n):
-    """Draw reachable targets (fk of an in-limit q) and seed each; count seed failures."""
-    targets, n_fail = [], 0
-    while len(targets) < n:
-        T = task.fk(task.random_q(rng))
-        task.set_target_pose(T)
-        try:
-            q0 = find_seed(task, rng)
-        except RuntimeError:
-            n_fail += 1
-            continue
-        targets.append((T, q0))
-    return targets, n_fail
+    """Draw reachable targets T = fk(q_ref) with q_ref uniform inside the limits.
+
+    Each target is seeded with its own q_ref: it lies exactly on the manifold, inside the
+    limits, and is uniformly distributed, so the piece under study is not biased. (A
+    limit-clamped Gauss-Newton seed lands exactly on a joint limit about 30% of the time.)
+    find_seed success is measured separately in seed_stats, with and without clamping.
+    """
+    targets = []
+    for _ in range(n):
+        q_ref = task.random_q(rng)
+        targets.append((task.fk(q_ref), q_ref))
+    return targets
+
+
+def seed_stats(task, targets, rng):
+    """find_seed failure rate and how often the seed sits on a joint limit, per clamp mode."""
+    stats = {}
+    for clamp in (False, True):
+        fails, on_limit = 0, 0
+        for T, _ in targets:
+            task.set_target_pose(T)
+            try:
+                q = find_seed(task, rng, clamp=clamp)
+            except RuntimeError:
+                fails += 1
+                continue
+            on_limit += bool(np.min(np.minimum(q - task.q_lo, task.q_hi - q)) < 1e-9)
+        key = 'limit_aware' if clamp else 'plain'
+        stats[key] = {'failure_rate': fails / len(targets),
+                      'seed_on_limit_rate': on_limit / max(len(targets) - fails, 1)}
+    return stats
 
 
 def ground_truth(task, T, q0):
@@ -166,18 +186,19 @@ def run_e1(task, targets, rng):
             row.update(sample_metrics(task, X, G, rng))
             rows.append(row)
 
-            R, ri = B.random_ik_samples(task, rng, n=xi['n'])
-            row = {'target': ti, 'method': 'random_ik', 'beta': beta, 'n': ri['n'],
-                   'n_requested': xi['n'], 'time_ms': ri['time_ms'],
-                   'attempts': ri['attempts'],
-                   'success_rate': ri['n'] / max(ri['attempts'], 1)}
-            row.update(sample_metrics(task, R, G, rng))
-            if len(R):
-                same = B.true_distance(G, R) <= 2 * BETA_FINE
-                row['other_piece_frac'] = float(1 - same.mean())
-                row['manifold_coverage_same_piece'] = (
-                    float(B.manifold_coverage(R[same], G, EPS_COV)) if same.any() else 0.0)
-            rows.append(row)
+            for method, clamp in RIK_METHODS:
+                R, ri = B.random_ik_samples(task, rng, n=xi['n'], clamp=clamp)
+                row = {'target': ti, 'method': method, 'beta': beta, 'n': ri['n'],
+                       'n_requested': xi['n'], 'time_ms': ri['time_ms'],
+                       'attempts': ri['attempts'],
+                       'success_rate': ri['n'] / max(ri['attempts'], 1)}
+                row.update(sample_metrics(task, R, G, rng))
+                if len(R):
+                    same = B.true_distance(G, R) <= 2 * BETA_FINE
+                    row['other_piece_frac'] = float(1 - same.mean())
+                    row['manifold_coverage_same_piece'] = (
+                        float(B.manifold_coverage(R[same], G, EPS_COV)) if same.any() else 0.0)
+                rows.append(row)
         print('  E1 target %d/%d' % (ti + 1, len(targets)), flush=True)
     return rows, skipped
 
@@ -187,7 +208,7 @@ def aggregate_e1(rows, out):
                'coverage_volume', 'attempts', 'success_rate', 'other_piece_frac',
                'manifold_coverage_same_piece', 'proj_iters']
     table = []
-    for method in ('newton', 'random_ik'):
+    for method in ('newton',) + tuple(m for m, _ in RIK_METHODS):
         for beta in BETAS:
             sel = [r for r in rows if r['method'] == method and r['beta'] == beta]
             if not sel:
@@ -199,7 +220,7 @@ def aggregate_e1(rows, out):
                     line[m + '_median'] = s['median']
                     line[m + '_q25'] = s['q25']
                     line[m + '_q75'] = s['q75']
-            if method == 'random_ik':
+            if method != 'newton':
                 line['short_of_n_frac'] = float(np.mean(
                     [r['n'] < r['n_requested'] for r in sel]))
             table.append(line)
@@ -211,7 +232,7 @@ def aggregate_e1(rows, out):
 
 # ----------------------------------------------------------------------------- E2
 
-def run_e2(task, targets, rng, n_seed_fail):
+def run_e2(task, targets, rng):
     """Topology of the FR3 self-motion manifold under real joint limits."""
     rows = []
     for ti, (T, q0) in enumerate(targets):
@@ -237,8 +258,7 @@ def run_e2(task, targets, rng, n_seed_fail):
     summary = {'status_counts': status,
                'pieces_found_counts': {str(k): v for k, v in sorted(pieces.items())},
                'length_rad': summarize([r['length_rad'] for r in rows]),
-               'seed_failures': n_seed_fail,
-               'seed_failure_rate': n_seed_fail / (n_seed_fail + len(targets))}
+               'find_seed': seed_stats(task, targets, rng)}
     return rows, summary
 
 
@@ -380,7 +400,7 @@ def fig_samples(task, T, q0, rng, out):
     """Fig. 3 analogue: traversal vs random IK in joint triples, dense trace as reference."""
     G, _, _ = ground_truth(task, T, q0)
     X, xi = traverse(task, q0, 0.5)
-    R, _ = B.random_ik_samples(task, rng, n=xi['n'], max_tries=4000)
+    R, _ = B.random_ik_samples(task, rng, n=xi['n'], max_tries=4000, clamp=True)
     fig = plt.figure(figsize=(12, 4))
     for k, idx in enumerate(TRIPLES):
         ax = fig.add_subplot(1, 3, k + 1, projection='3d')
@@ -389,7 +409,7 @@ def fig_samples(task, T, q0, rng, out):
                    depthshade=False, label='Newton traversal, beta = 0.5')
         if len(R):
             ax.scatter(*R[:, idx].T, color=C_RIK, s=28, marker='^', edgecolors='white',
-                       linewidths=1, depthshade=False, label='random IK, same n')
+                       linewidths=1, depthshade=False, label='random IK (limit-aware), same n')
         style_3d(ax, idx)
     h, lab = fig.axes[0].get_legend_handles_labels()
     fig.legend(h, lab, loc='upper center', ncol=3, frameon=False, fontsize=9,
@@ -474,13 +494,15 @@ def fig_e1(table, out):
     fig, axes = plt.subplots(1, 4, figsize=(14, 3.6), constrained_layout=True)
     x = np.arange(len(BETAS))
     for ax, (m, label) in zip(axes, panels):
-        for method, color, off, name in (('newton', C_TRAV, -0.08, 'Newton traversal'),
-                                         ('random_ik', C_RIK, 0.08, 'random IK, same n')):
+        for method, color, off, name, mk in (
+                ('newton', C_TRAV, -0.12, 'Newton traversal', 'o'),
+                ('random_ik', C_RIK, 0.0, 'random IK, plain GN (paper-style)', '^'),
+                ('random_ik_limits', C_RIKL, 0.12, 'random IK, limit-aware GN', 's')):
             sel = [r for r in table if r['method'] == method]
             med = np.array([r.get(m + '_median', np.nan) for r in sel], dtype=float)
             lo = med - np.array([r.get(m + '_q25', np.nan) for r in sel], dtype=float)
             hi = np.array([r.get(m + '_q75', np.nan) for r in sel], dtype=float) - med
-            ax.errorbar(x + off, med, yerr=[lo, hi], color=color, marker='o', markersize=6,
+            ax.errorbar(x + off, med, yerr=[lo, hi], color=color, marker=mk, markersize=6,
                         linewidth=2, capsize=3, label=name)
         ax.set_xticks(x)
         ax.set_xticklabels(['%g' % b for b in BETAS])
@@ -612,11 +634,10 @@ def main():
 
     task = FR3PoseTask()
     t0 = time.perf_counter()
-    targets, n_fail = make_targets(task, np.random.default_rng([args.seed, 0]), args.targets)
+    targets = make_targets(task, np.random.default_rng([args.seed, 0]), args.targets)
     subset = targets[:N_SUBSET]
-    print('targets: %d (seed failures %d) in %.1f s'
-          % (len(targets), n_fail, time.perf_counter() - t0), flush=True)
-    results['meta'] = {'seed': args.seed, 'targets': len(targets), 'seed_failures': n_fail,
+    print('targets: %d' % len(targets), flush=True)
+    results['meta'] = {'seed': args.seed, 'targets': len(targets), 'target_seed': 'q_ref',
                        'subset_targets': len(subset), 'commit': git_commit(),
                        'date': datetime.datetime.now().isoformat(timespec='seconds'),
                        'betas': BETAS, 'eps_cov': EPS_COV, 'beta_fine': BETA_FINE,
@@ -629,7 +650,7 @@ def main():
             {k for r in rows for k in r}))
         fig_e1(results['E1']['table'], out)
     if 'E2' in only:
-        rows, summary = run_e2(task, targets, np.random.default_rng([args.seed, 2]), n_fail)
+        rows, summary = run_e2(task, targets, np.random.default_rng([args.seed, 2]))
         results['E2'] = summary
         write_csv(os.path.join(out, 'tables', 'e2_topology.csv'), rows, list(rows[0].keys()))
         fig_e2(rows, out)
