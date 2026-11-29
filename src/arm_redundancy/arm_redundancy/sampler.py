@@ -29,7 +29,7 @@ def project(task,q,eps=1e-6,max_iter= 20):
 
     return q, max_iter, np.linalg.norm(task.residual(q)) < eps
 
-def gauss_newton_seed(task, q0, eps=1e-6, max_iter=100, damping = 1e-4):
+def gauss_newton_seed(task, q0, eps=1e-6, max_iter=100, damping = 1e-4, clamp=True):
 
     q = q0.copy()
     for i in range(max_iter):
@@ -43,6 +43,9 @@ def gauss_newton_seed(task, q0, eps=1e-6, max_iter=100, damping = 1e-4):
         b = -J.T@r
         dq = np.linalg.solve(A,b)
         q += dq
+
+        if clamp:
+            q = np.clip(q, task.q_lo, task.q_hi)
 
     return q, False
 
