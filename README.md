@@ -115,7 +115,7 @@ The platform and the ground show in RViz as green boxes (MotionPlanning → Scen
 - `fr3_finger_joint2` mimics finger 1. Gazebo's physics engine can't apply the URDF mimic, so `gz_ros2_control` copies finger 1's command to finger 2.
 - The position is finger 1 in metres: 0 is closed and 0.04 is open, so the opening between the fingers is twice the position.
 
-The gripper can also be commanded directly, but see the known issue below:
+The gripper can also be commanded directly. Keep goals between 0.0 and 0.04 (see Troubleshooting):
 
 ```bash
 ros2 action send_goal /hand_controller/gripper_cmd control_msgs/action/ParallelGripperCommand \
@@ -199,15 +199,17 @@ ros2 action info /fr3_arm_controller/follow_joint_trajectory   # MoveIt executio
 - **`ModuleNotFoundError: No module named 'rclpy._rclpy_pybind11'`**: a conda environment is active. Run `conda deactivate`, then source `/opt/ros/jazzy/setup.zsh` and `install/setup.zsh` again. `which ros2` should print `/opt/ros/jazzy/bin/ros2`.
 - **`bad substitution` / `No module named 'ament_package'` during the build**: the `.zsh` setup files were sourced from bash. Use `setup.bash` in bash, or switch to zsh.
 - **The arm shakes**: check for duplicate nodes left over from an earlier launch with `ros2 node list | sort | uniq -c`, and stop them (`pkill -f controller_node`, `pkill -f traj_gen_node`, `pkill -f "gz sim"`).
-- **`[Err] [Physics.cc] ... mimic constraint for joint [fr3_finger_joint2]`**: harmless. Gazebo's default physics engine does not support the URDF mimic tag, so both fingers are driven directly through `ros2_control` instead.
+- **`[Err] [Physics.cc] ... mimic constraint for joint [fr3_finger_joint2]`**: harmless. Gazebo's default physics engine does not support the URDF mimic tag, so `gz_ros2_control` applies it instead: it makes finger 2 follow finger 1.
 - **RViz or the MoveIt Setup Assistant crashes with `Unable to create the rendering window`**: start it with `QT_QPA_PLATFORM=xcb` (Wayland desktops).
 - **Execute fails with `Action client not connected to action server: fr3_arm_controller/follow_joint_trajectory`**: `trajectory_action_server` isn't running, for example when `moveit_sim.launch.py` was started on its own. Use `moveit_system.launch.py`.
 - **`No 3D sensor plugin(s) defined for octomap updates`**: harmless; there's no depth sensor.
 - **`move_group` prints a stack trace or `exit code -11` on Ctrl+C**: a known MoveIt crash on exit in Jazzy, after it has already stopped. Harmless.
-- **Known issue: the gripper sometimes stops moving in simulation.** Open and close through MoveIt (`hand` group, `open`/`closed`) worked in every repeated test (6/6). But:
-  - After a *direct* gripper goal of exactly `0.0`, which drives the fingers into their joint limit where they touch, later goals are accepted but the fingers don't move. MoveIt then reports `TIMED_OUT`, and only restarting the simulation recovers.
-  - With `sim.launch.py` alone, where nothing holds the arm, opening works but closing reports `stalled`.
-  - The cause is in how Gazebo handles the position-controlled, mimicking, touching fingers. It hasn't been fixed yet. Until then, command the hand through MoveIt, or keep direct close goals slightly above 0 (for example `0.001`).
+- **Gripper joint-limit jam in Gazebo (worked around).** In Gazebo, a prismatic joint position-controlled through `gz_ros2_control` on DART stops responding after it's driven into its *lower* position limit. Every later goal is accepted, but the joint never moves: MoveIt reports `TIMED_OUT`, and direct goals abort as `stalled`. For the fingers, that limit was 0.0, the "closed" position.
+  - Tests ruled out finger contact and the mimic joint. The upper limit is unaffected, even when commanded past it.
+  - **Workaround:** the finger lower limit in `fr3.urdf` is −0.001 instead of Franka's 0.0, so "closed" (0.0) never reaches it.
+  - Don't command the fingers below 0.0: a goal at −0.001 would reach the limit and jam them again, until the simulation restarts.
+  - The recordings and results that pinned this down are in `docs/media/gripper_issue/`. They show the behaviour before the workaround.
+- **Closing the gripper stalls with `sim.launch.py` alone**: in about half of the test runs, closing reported `stalled` while opening worked. In that launch nothing holds the arm, so it collapses, and the hand can come to rest against the platform or the arm. That likely blocks the fingers, but it hasn't been confirmed. Use `full_system.launch.py` or `moveit_system.launch.py`, where the arm is held.
 
 ## Robot model
 
