@@ -12,6 +12,11 @@
        (meshes copied into arm_sim/meshes with franka_description's LICENSE and NOTICE).
     4. Added the ros2_control block (effort-commanded arm, position-commanded finger 1 with
        finger 2 as its mimic) and the gz_ros2_control <gazebo> plugin at the end of the file.
+    5. Lowered both finger joints' lower limit from 0.0 to -0.001 (simulation workaround).
+       In Gazebo (gz_ros2_control position control on DART), a prismatic joint that is driven
+       into its lower limit stops responding to any later command; the upper limit is not
+       affected. With the limit 1 mm lower, "closed" (0.0) never reaches it.
+       Evidence: docs/media/gripper_issue.
 
   The plugin's <parameters> path uses $(find arm_control): load this file through xacro
   (as sim.launch.py does) so it resolves to the installed gz_controllers.yaml.
@@ -451,7 +456,7 @@
     <child link="fr3_leftfinger"/>
     <origin rpy="0 0 0" xyz="0 0 0.0584"/>
     <axis xyz="0 1 0"/>
-    <limit effort="100" lower="0.0" upper="0.04" velocity="0.2"/>
+    <limit effort="100" lower="-0.001" upper="0.04" velocity="0.2"/>
     <dynamics damping="0.3"/>
   </joint>
   <joint name="fr3_finger_joint2" type="prismatic">
@@ -459,7 +464,7 @@
     <child link="fr3_rightfinger"/>
     <origin rpy="0 0 3.141592653589793" xyz="0 0 0.0584"/>
     <axis xyz="0 1 0"/>
-    <limit effort="100" lower="0.0" upper="0.04" velocity="0.2"/>
+    <limit effort="100" lower="-0.001" upper="0.04" velocity="0.2"/>
     <mimic joint="fr3_finger_joint1"/>
     <dynamics damping="0.3"/>
   </joint>
