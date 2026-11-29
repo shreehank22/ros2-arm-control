@@ -180,10 +180,10 @@ Videos, plots, the planned trajectories, run logs and the script to regenerate t
 
 `arm_redundancy` re-implements Ishigaki et al., *Implicit Null-space Manifold Generation for Redundant Robotic Systems* (arXiv:2605.25770), on the FR3 with its real joint limits. It fixes two errors in the paper: the GP's prior mean, and the sign of the gradient in Eq. 17. Results over 100 target poses:
 
-- Jacobian-guided traversal is 15–40× faster than random IK, and covers the whole manifold at β = 0.1 rad, where random IK covers 32%.
-- Under the FR3 joint limits, 98% of the manifolds are arcs, not loops, and each target has 2–10 disconnected pieces.
-- With the length-scale matched to the sample spacing, the GP distance field is accurate to about 0.004 rad.
-- One GP projection step (about 40 µs) followed by Newton reaches the intended piece 97% of the time from 1 rad away, against 75% for Newton alone.
+- Jacobian-guided traversal is 12–31× faster than random IK, even when the IK is limit-aware. At β = 0.1 rad it covers the whole manifold, where random IK covers 22–30%: over 80% of random IK solutions land on other pieces.
+- Under the FR3 joint limits, 98% of the manifolds are arcs, not loops, and each target has 2–12 disconnected pieces.
+- With the length-scale set to about twice the sample spacing, the GP distance field is accurate to under 0.005 rad.
+- One GP projection step (about 40 µs) followed by Newton reaches the intended piece 94% of the time from 1 rad away, against 61% for Newton alone.
 
 ![GPIS field slices](docs/media/stage1_gpis/figures/fig_fields.png)
 
@@ -196,7 +196,7 @@ colcon test --packages-select arm_kinodynamics arm_traj_gen arm_control arm_redu
 colcon test-result --verbose
 ```
 
-The `arm_redundancy` tests (pytest, 27 tests) check the pose Jacobian and the GP gradient against finite differences, and check the metrics against known answers.
+The `arm_redundancy` tests (pytest, 28 tests) check the pose Jacobian and the GP gradient against finite differences, and check the metrics against known answers.
 
 The `arm_traj_gen` integration test runs `traj_gen_node` on its own ROS domain, so it doesn't interfere with a running simulation.
 
