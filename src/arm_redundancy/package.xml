@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>arm_redundancy</name>
+  <version>0.0.0</version>
+  <description>Implicit null-space manifold (GPIS) for the FR3</description>
+  <maintainer email="skate@wpi.edu">shreehank1906</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>arm_sim</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+  <!-- pinocchio comes from /opt/openrobots (robotpkg), not rosdep: not listed -->
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
