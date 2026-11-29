@@ -3,7 +3,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from arm_redundancy.sampler import gauss_newton_seed, traverse
 
-def random_ik_samples(task,rng,n,max_tries=None):
+def random_ik_samples(task,rng,n,max_tries=None,**kw):
 
     start_time = time.perf_counter()
     samples = []
@@ -14,7 +14,7 @@ def random_ik_samples(task,rng,n,max_tries=None):
 
     while len(samples) < n and attempts < max_tries:
      
-        q, ok = gauss_newton_seed(task, task.random_q(rng))
+        q, ok = gauss_newton_seed(task, task.random_q(rng), **kw)
         attempts += 1
 
         if ok and task.in_limits(q):
