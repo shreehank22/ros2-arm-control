@@ -58,3 +58,13 @@ def test_beta_scaling(targeted):
     n_fine = traverse(t, q0, beta=0.1)[1]['n']
     n_coarse = traverse(t, q0, beta=0.5)[1]['n']
     assert n_fine > 2*n_coarse
+
+
+def test_clamped_seed_in_limits(targeted, rng):
+    t, _ = targeted
+    from arm_redundancy.sampler import gauss_newton_seed
+    for _ in range(20):
+        q, ok = gauss_newton_seed(t, t.random_q(rng), clamp=True)
+        assert t.in_limits(q)
+        if ok:
+            assert np.linalg.norm(t.residual(q)) < 1e-6
