@@ -1,6 +1,6 @@
 # ROS 2 Franka FR3 Arm Control
 
-A ROS 2 Jazzy simulation and control stack for a Franka FR3 arm with the Franka Hand. It uses Pinocchio for rigid-body dynamics, a PD controller with gravity compensation, MoveIt 2 for motion planning, quintic joint trajectories, Gazebo Sim and `ros2_control`.
+A ROS 2 Jazzy simulation and control stack for a Franka FR3 arm with the Franka Hand. It uses Pinocchio for rigid-body dynamics, a PD controller with gravity compensation, MoveIt 2 for motion planning, quintic joint trajectories, Gazebo Sim and `ros2_control`. It also contains an implicit model of the arm's self-motion (null-space) manifold, built with a Gaussian process (`arm_redundancy`).
 
 ## Packages
 
@@ -11,6 +11,7 @@ A ROS 2 Jazzy simulation and control stack for a Franka FR3 arm with the Franka 
 - `arm_kinodynamics`: Pinocchio library: arm model loading, kinematics, Jacobian and dynamics
 - `arm_bringup`: launch files for the full system, with or without MoveIt, and `planning_scene_setup`, which adds the platform and the ground to MoveIt's planning scene
 - `arm_description`: RViz display launch
+- `arm_redundancy`: Python library for the FR3's self-motion manifold: Jacobian-guided sampling, a Gaussian process implicit surface (GPIS) with distance, gradient and projection queries, and a random-IK baseline with evaluation metrics
 
 ## How it fits together
 
@@ -48,7 +49,8 @@ RViz ──▶ move_group ──FollowJointTrajectory──▶ trajectory_action
 - Gazebo Sim Harmonic
 - `ros2_control`, `gz_ros2_control`, `ros_gz_sim`, `ros_gz_bridge`, `xacro`
 - MoveIt 2 (`ros-jazzy-moveit`)
-- Pinocchio 4 (e.g. from robotpkg in `/opt/openrobots`)
+- Pinocchio 4 (e.g. from robotpkg in `/opt/openrobots`), including its Python bindings for `arm_redundancy`
+- NumPy, SciPy and Matplotlib (for `arm_redundancy`)
 - `colcon`
 
 Build and run from the system ROS installation. If a conda environment is active, run `conda deactivate` first: mixing conda's Python or linker with `/opt/ros/jazzy` breaks both the build and `ros2`.
@@ -174,12 +176,27 @@ The FR3 following five tool paths planned by MoveIt, in the horizontal plane at 
 
 Videos, plots, the planned trajectories, run logs and the script to regenerate them are in [docs/media/fr3_trajectories](docs/media/fr3_trajectories/README.md).
 
+## Null-space manifold (GPIS)
+
+`arm_redundancy` re-implements Ishigaki et al., *Implicit Null-space Manifold Generation for Redundant Robotic Systems* (arXiv:2605.25770), on the FR3 with its real joint limits. It fixes two errors in the paper: the GP's prior mean, and the sign of the gradient in Eq. 17. Results over 100 target poses:
+
+- Jacobian-guided traversal is 15–40× faster than random IK, and covers the whole manifold at β = 0.1 rad, where random IK covers 32%.
+- Under the FR3 joint limits, 98% of the manifolds are arcs, not loops, and each target has 2–10 disconnected pieces.
+- With the length-scale matched to the sample spacing, the GP distance field is accurate to about 0.004 rad.
+- One GP projection step (about 40 µs) followed by Newton reaches the intended piece 97% of the time from 1 rad away, against 75% for Newton alone.
+
+![GPIS field slices](docs/media/stage1_gpis/figures/fig_fields.png)
+
+The method changes, all results, figures and the script to regenerate them are in [docs/media/stage1_gpis](docs/media/stage1_gpis/README.md).
+
 ## Tests
 
 ```bash
-colcon test --packages-select arm_kinodynamics arm_traj_gen arm_control
+colcon test --packages-select arm_kinodynamics arm_traj_gen arm_control arm_redundancy
 colcon test-result --verbose
 ```
+
+The `arm_redundancy` tests (pytest, 27 tests) check the pose Jacobian and the GP gradient against finite differences, and check the metrics against known answers.
 
 The `arm_traj_gen` integration test runs `traj_gen_node` on its own ROS domain, so it doesn't interfere with a running simulation.
 
