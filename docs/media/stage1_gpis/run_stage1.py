@@ -29,7 +29,9 @@ import numpy as np  # noqa: E402
 
 from arm_redundancy import baseline as B  # noqa: E402
 from arm_redundancy.gpis import GPIS  # noqa: E402
-from arm_redundancy.sampler import find_seed, project, traverse  # noqa: E402
+from arm_redundancy.sampler import (find_seed, gauss_newton_seed, null_direction,  # noqa: E402
+                                    project, traverse)
+from scipy.spatial import cKDTree  # noqa: E402
 from arm_redundancy.task import FR3PoseTask  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +45,9 @@ E4_BETAS = [0.5, 0.1]
 E5_RADII = [0.25, 0.5, 1.0]
 E5_QUERIES = 30
 N_SUBSET = 20                         # targets used by E3-E5
+E6_IK_ATTEMPTS = 300                  # limit-aware IK attempts for the reference piece set
+E6_TOL = 0.03                         # piece match tolerance [rad]
+AUTHOR_ELL, AUTHOR_SIGMA = 1.0, 1e-3  # Ishigaki et al. Fig. 7 (author's email, 2026-11-30)
 
 # Chart palette: validated categorical slots 1-2 (blue, orange) + recessive chrome.
 C_TRAV, C_RIK, C_RIKL, C_REF = '#257de0', '#f47230', '#6a4ce2', '#9a9a9a'
@@ -394,6 +399,154 @@ def run_e5(task, targets, rng):
     return rows, table
 
 
+# ----------------------------------------------------------------------------- E6
+
+TWO_PI = 2 * np.pi
+
+
+def wrap(q):
+    return (q + np.pi) % TWO_PI - np.pi
+
+
+def periodic_loop(task, q_seed, beta, eps=1e-6, max_steps=20000):
+    """Author's suggestion: walk the manifold with periodic joints (wrapped, no limits)."""
+    t0 = time.perf_counter()
+    q = wrap(q_seed.copy())
+    seed, S, v_prev = q.copy(), [q], None
+    for _ in range(max_steps):
+        v, _ = null_direction(task.jacobian(q), v_prev)
+        qn, _, ok = project(task, q + beta * v, eps)
+        if not ok:
+            return np.array(S), 'proj_fail', 1e3 * (time.perf_counter() - t0)
+        qn = wrap(qn)
+        if len(S) > 3 and np.linalg.norm(wrap(qn - seed)) < beta:
+            return np.array(S), 'closed', 1e3 * (time.perf_counter() - t0)
+        S.append(qn)
+        q, v_prev = qn, v
+    return np.array(S), 'max_steps', 1e3 * (time.perf_counter() - t0)
+
+
+def in_limit_rep(task, q):
+    """Per joint, the value q + 2*pi*k inside the limits; None if a joint has none."""
+    r = q.copy()
+    for j in range(len(q)):
+        for k in (0, 1, -1):
+            if task.q_lo[j] <= q[j] + k * TWO_PI <= task.q_hi[j]:
+                r[j] = q[j] + k * TWO_PI
+                break
+        else:
+            return None
+    return r
+
+
+def restrict_to_limits(task, L, closed, beta):
+    """Cut a periodic loop at the joint limits into in-limit arcs."""
+    reps = [in_limit_rep(task, q) for q in L]
+    arcs, cur = [], []
+    for r in reps:
+        if r is not None and (not cur or np.linalg.norm(r - cur[-1]) < 3 * beta):
+            cur.append(r)
+        else:
+            if cur:
+                arcs.append(cur)
+            cur = [r] if r is not None else []
+    if cur:
+        arcs.append(cur)
+    if (closed and len(arcs) > 1 and reps[0] is not None and reps[-1] is not None
+            and np.linalg.norm(arcs[0][0] - arcs[-1][-1]) < 3 * beta):
+        arcs[0] = arcs[-1] + arcs[0]
+        arcs.pop()
+    return [np.array(a) for a in arcs if len(a) > 2]
+
+
+def reference_pieces(task, rng, q_ref):
+    """Dense traces from limit-aware random IK solutions, deduplicated, plus q_ref's piece."""
+    traces = [B.dense_ground_truth(task, q_ref, BETA_FINE)[0]]
+    for _ in range(E6_IK_ATTEMPTS):
+        q, ok = gauss_newton_seed(task, task.random_q(rng), clamp=True)
+        if not (ok and task.in_limits(q)):
+            continue
+        if min(cKDTree(G).query(q)[0] for G in traces) <= E6_TOL:
+            continue
+        traces.append(B.dense_ground_truth(task, q, BETA_FINE)[0])
+    return traces
+
+
+def covers(piece, sets):
+    return bool(sets) and np.median(cKDTree(np.vstack(sets)).query(piece)[0]) <= E6_TOL
+
+
+def run_e6(task, targets, rng):
+    """Author's suggestions: (A) periodic loop then restrict to limits; (B) l=1.0, sigma=1e-3."""
+    rows_a, rows_b = [], []
+    for ti, (T, q_ref) in enumerate(targets):
+        task.set_target_pose(T)
+        pieces = reference_pieces(task, rng, q_ref)
+        X, xi = traverse(task, q_ref, BETA_FINE, max_steps=20000)
+        L, status, t_loop = periodic_loop(task, q_ref, BETA_FINE)
+        t0 = time.perf_counter()
+        arcs = restrict_to_limits(task, L, status == 'closed', BETA_FINE)
+        t_author = t_loop + 1e3 * (time.perf_counter() - t0)
+        Lw = wrap(L)
+        on_loop = [np.min(np.linalg.norm(wrap(Lw - wrap(P[len(P) // 2])), axis=1)) <= E6_TOL
+                   for P in pieces]
+        new = sum(not any(np.median(cKDTree(P).query(a)[0]) <= E6_TOL for P in pieces)
+                  for a in arcs)
+        rows_a.append({'target': ti, 'ref_pieces': len(pieces), 'loop_status': status,
+                       'loop_length_rad': float(np.linalg.norm(
+                           wrap(np.diff(L, axis=0)), axis=1).sum()),
+                       'arcs_from_loop': len(arcs),
+                       'found_ours': sum(covers(P, [X]) for P in pieces),
+                       'found_author': sum(covers(P, arcs) for P in pieces),
+                       'new_pieces_author': new,
+                       'pieces_on_other_loops': len(pieces) - sum(on_loop),
+                       'time_ours_ms': xi['time_ms'], 'time_author_ms': t_author})
+        G = pieces[0]
+        tree = cKDTree(G)
+        for beta in E4_BETAS:
+            Xs, _ = traverse(task, q_ref, beta)
+            if len(Xs) < 2:
+                continue
+            mid = 0.5 * (Xs[1:] + Xs[:-1])
+            for name, ell, sig in (('ours', ELL_DEFAULT, SIGMA_DEFAULT),
+                                   ('author', AUTHOR_ELL, AUTHOR_SIGMA)):
+                gp = GPIS(Xs, ell=ell, sigma=sig)
+                rmse, _ = B.distance_rmse(gp, G, rng, n_query=1000)
+                succ = 0
+                for qs in near_manifold_queries(G, rng, E5_QUERIES, 1.0):
+                    qn, _, ok = project(task, gp.project(qs))
+                    succ += bool(ok and tree.query(qn)[0] <= 0.02)
+                rows_b.append({'target': ti, 'beta': beta, 'params': name, 'n': len(Xs),
+                               'rmse': float(rmse), 'phi_mid_min': float(gp.phi(mid).min()),
+                               'phi_2rad': float(gp.phi(Xs[0] + 2.0)[0]),
+                               'cond_K': float(np.linalg.cond(gp.K)),
+                               'proj_success_1rad': succ / E5_QUERIES})
+        print('  E6 target %d/%d' % (ti + 1, len(targets)), flush=True)
+    sa = {k: summarize([r[k] for r in rows_a]) for k in (
+        'ref_pieces', 'loop_length_rad', 'arcs_from_loop', 'found_ours', 'found_author',
+        'pieces_on_other_loops', 'time_ours_ms', 'time_author_ms')}
+    sa['loops_closed'] = sum(r['loop_status'] == 'closed' for r in rows_a)
+    sa['frac_found_ours'] = float(np.mean([r['found_ours'] / r['ref_pieces'] for r in rows_a]))
+    sa['frac_found_author'] = float(np.mean([r['found_author'] / r['ref_pieces']
+                                             for r in rows_a]))
+    sa['new_pieces_author_total'] = sum(r['new_pieces_author'] for r in rows_a)
+    sa['targets_loop_covers_all'] = sum(r['pieces_on_other_loops'] == 0 for r in rows_a)
+    table_b = []
+    for beta in E4_BETAS:
+        for name in ('ours', 'author'):
+            sel = [r for r in rows_b if r['beta'] == beta and r['params'] == name]
+            line = {'beta': beta, 'params': name, 'targets': len(sel)}
+            for k in ('n', 'rmse', 'phi_mid_min', 'phi_2rad', 'cond_K'):
+                line[k + '_median'] = summarize([r[k] for r in sel])['median']
+            line['proj_success_1rad_mean'] = float(np.mean([r['proj_success_1rad'] for r in sel]))
+            table_b.append(line)
+    write_csv(os.path.join(HERE_OUT[0], 'tables', 'e6_periodic_loop.csv'), rows_a,
+              list(rows_a[0].keys()))
+    write_csv(os.path.join(HERE_OUT[0], 'tables', 'e6_author_hyperparameters.csv'), table_b,
+              list(table_b[0].keys()))
+    return rows_a, sa, table_b
+
+
 # ----------------------------------------------------------------------------- figures
 
 def fig_samples(task, T, q0, rng, out):
@@ -611,6 +764,42 @@ def fig_e5(table, out):
     plt.close(fig)
 
 
+def fig_e6(rows, out):
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), constrained_layout=True)
+    ref = np.array([r['ref_pieces'] for r in rows])
+    order = np.argsort(ref)
+    x = np.arange(len(rows))
+    ax = axes[0]
+    ax.bar(x, ref[order], width=0.9, color='#e7e7e7', label='reference pieces (300 IK attempts)')
+    ax.bar(x, np.array([r['found_author'] for r in rows])[order], width=0.9, color=C_RIKL,
+           label='periodic loop, cut at limits (author)')
+    ax.bar(x, np.array([r['found_ours'] for r in rows])[order], width=0.9, color=C_TRAV,
+           label='in-limit walk (ours)')
+    ax.set_xticks([])
+    ax.set_xlabel('targets, sorted by number of pieces')
+    ax.set_ylabel('pieces found from one seed')
+    ax.set_title('one seed finds one loop; the rest lie on other loops', fontsize=10)
+    ax.legend(frameon=False, fontsize=8, labelcolor=INK2)
+    ax = axes[1]
+    counts = {}
+    for r in rows:
+        counts[r['arcs_from_loop']] = counts.get(r['arcs_from_loop'], 0) + 1
+    ks = sorted(counts)
+    ax.bar(ks, [counts[k] for k in ks], width=0.6, color=C_RIKL, edgecolor='white',
+           linewidth=2)
+    ax.set_xticks(ks)
+    ax.set_xlabel('in-limit arcs on the seed\'s periodic loop')
+    ax.set_ylabel('targets')
+    ax.set_title('joint limits cut each loop into arcs', fontsize=10)
+    for a in axes:
+        style_axes(a)
+    axes[0].grid(axis='x', visible=False)
+    fig.suptitle('E6: periodic loop then restrict to joint limits (author\'s suggestion)',
+                 color=INK, fontsize=11)
+    fig.savefig(os.path.join(out, 'figures', 'fig_e6_periodic_loop.png'), dpi=150)
+    plt.close(fig)
+
+
 # ----------------------------------------------------------------------------- main
 
 HERE_OUT = [HERE]
@@ -620,7 +809,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--targets', type=int, default=100)
     ap.add_argument('--seed', type=int, default=0)
-    ap.add_argument('--only', default='E1,E2,E3,E4,E5,F')
+    ap.add_argument('--only', default='E1,E2,E3,E4,E5,E6,F')
     ap.add_argument('--out', default=HERE)
     args = ap.parse_args()
     only = {s.strip().upper() for s in args.only.split(',')}
@@ -667,6 +856,11 @@ def main():
         rows, table = run_e5(task, subset, np.random.default_rng([args.seed, 5]))
         results['E5'] = {'table': table}
         fig_e5(table, out)
+    if 'E6' in only:
+        rows, summary_a, table_b = run_e6(task, targets, np.random.default_rng([args.seed, 8]))
+        results['E6'] = {'periodic_loop': summary_a, 'author_hyperparameters': table_b,
+                         'author_ell': AUTHOR_ELL, 'author_sigma': AUTHOR_SIGMA}
+        fig_e6(rows, out)
     if 'F' in only:
         T, q0 = targets[0]
         fig_samples(task, T, q0, np.random.default_rng([args.seed, 6]), out)
