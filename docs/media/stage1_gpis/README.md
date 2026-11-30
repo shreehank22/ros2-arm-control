@@ -102,7 +102,7 @@ The table gives the RMSE of Eq. 18 against the distance to the dense trace, for 
 
 - **With ℓ ≈ β to 2β and β = 0.1,** the RMSE is under 0.005 rad on the 7-DoF arm. The paper reports 7.7e-3 on its 3-DoF arm.
 - **At coarse spacing there is a trade-off.** When ℓ < β, φ dips between samples: the manifold becomes a string of beads, with φ at 0.09. ℓ ≥ 0.3 keeps it one tube at no extra distance error here.
-- **A rule of thumb from this sweep:** ℓ ≈ 2β.
+- **ℓ ≈ 0.2–0.3 rad was best at both spacings.** ℓ ≈ 2β holds at fine spacing, but at β = 0.5 it gives ℓ = 1.0, which doubles the error (see also E6). A small fixed ℓ suits accurate distances; larger ℓ only buys a smoother, wider field.
 
 ![fields](figures/fig_fields.png)
 
@@ -132,10 +132,10 @@ The author suggested this for a real robot. From each q_ref, walk the manifold w
 | In-limit arcs per seed | 1 | median 2 (1–6) |
 | Reference pieces found from one seed | 1 (15% of the reference) | median 2 (32%) |
 | Targets where one seed's loop contains every piece | — | **0 of 100** |
-| Pieces on other loops | — | median 6 (IQR 3.75–8) |
-| Time at β = 0.01 | 37 ms | 123 ms |
+| Pieces on other loops | — | median 6 (IQR 3–8) |
+| Time at β = 0.01 | 35 ms | 121 ms |
 
-The reference set has a median of 8 pieces per target (2–16).
+The reference set has a median of 8 pieces per target (2–15). The periodic loop also found 3 pieces, over all 100 targets, that the 300 IK attempts missed.
 
 ![E6](figures/fig_e6_periodic_loop.png)
 
@@ -143,18 +143,29 @@ The reference set has a median of 8 pieces per target (2–16).
 - **One loop never contains everything.** The rest of the pieces lie on other loops, which are separate IK branches (elbow and wrist flips). So the FR3 self-motion set has two levels: **several loops, each cut into several arcs by the joint limits.** Within a loop, the author's method handles discovery. Discovering every loop, and knowing when they've all been found, is still open.
 
 ### B. The author's hyperparameters (ℓ = 1.0, σ = 1e-3) against ours (ℓ = 0.2, σ = 1e-2)
-Both are fitted to the same in-limit arcs from q_ref, with 96–100 targets.
+Three sample sets, each from q_ref, over 96–100 targets:
+- in-limit arcs at β = 0.5 and β = 0.1, as in E4
+- **the author's Fig. 7 setup:** 34 samples spread evenly over the whole periodic loop (β ≈ 0.37 rad, the 34 samples of their Table II), with continuous (unwrapped) joint values so the Euclidean kernel sees one smooth curve
 
-| β | Settings | Distance RMSE [rad] | min φ between samples | φ at 2 rad | Condition number of K | GP step, then Newton, from 1 rad |
-|---|---|---|---|---|---|---|
-| 0.5 | ours | **0.039** | 0.85 | 1e-152 | 1.2 | **98.7%** |
-| 0.5 | author | 0.083 | 1.00 | 9e-7 | 3.5e4 | 95.6% |
-| 0.1 | ours | **0.0045** | 1.00 | 2e-152 | 5e4 | **96.0%** |
-| 0.1 | author | 0.077 | 1.00 | 9e-7 | **2e7** | 89.0% |
+A third setting, ℓ = 2β, is included too. Success for "GP step, then Newton" means landing within 0.02 rad of the dense trace, with angles compared modulo 2π.
 
-- **The author's ℓ gives a smoother field that reaches further,** with no dips between samples and a non-zero value 2 rad away.
-- **Its distances are 2–17× less accurate on these arcs,** and with dense samples K is close to singular.
-- **This matches how they used it.** They fitted about 34 samples over a whole 12-rad loop and followed gradients to the manifold (Fig. 7). A wide ℓ helps there. For accurate distances, ℓ ≈ 2β is better (E4). The right ℓ depends on the sample spacing and on what the field is used for.
+| Samples | Settings | ℓ | Distance RMSE [rad] | min φ between samples | φ at 2 rad | Condition number of K | GP step, then Newton, from 1 rad |
+|---|---|---|---|---|---|---|---|
+| arc, β = 0.5 (n = 8) | ours | 0.2 | **0.040** | 0.85 | 1e-152 | 1.2 | **98.7%** |
+| | ℓ = 2β | 1.0 | 0.085 | 1.00 | 9e-7 | 2e4 | 95.7% |
+| | author | 1.0 | 0.084 | 1.00 | 9e-7 | 3.5e4 | 96.0% |
+| arc, β = 0.1 (n = 37) | ours | 0.2 | **0.0046** | 1.00 | 2e-152 | 5e4 | **95.5%** |
+| | ℓ = 2β | 0.2 | **0.0045** | 1.00 | 2e-152 | 5e4 | **95.5%** |
+| | author | 1.0 | 0.077 | 1.00 | 9e-7 | **2e7** | 89.1% |
+| **full loop, n = 34 (author's setup)** | ours | 0.2 | **0.035** | 0.97 | 1e-152 | 2.8 | 97.0% |
+| | ℓ = 2β | 0.74 | 0.057 | 1.00 | 2e-11 | 5e4 | **97.5%** |
+| | author | 1.0 | 0.080 | 1.00 | 9e-7 | 7e6 | 97.1% |
+
+![E6 hyperparameters](figures/fig_e6_hyperparameters.png)
+
+- **In the author's own setup, their ℓ works as intended.** Projection reaches the manifold 97.1% of the time from 1 rad, the same as the other settings. A wide ℓ gives a smooth field that reaches further (φ is still about 1e-6 at 2 rad, against 1e-152 for ℓ = 0.2), which suits following gradients to the manifold as in their Fig. 7.
+- **Their distances are 2.3× less accurate there** (0.080 against 0.035), and 17× less on densely sampled arcs, where K also becomes close to singular (condition number 2e7) and projection drops to 89%.
+- **The right ℓ depends on what the field is for.** For accurate distances, ℓ ≈ 0.2 works across spacings from 0.1 to 0.5 rad. For a wide basin to project from, ℓ around 1 is fine with sparse samples, but it should shrink as samples get denser.
 
 ## Findings
 
@@ -162,7 +173,7 @@ Both are fitted to the same in-limit arcs from q_ref, with 96–100 targets.
 2. Wrapping joints to [−π, π] hides the real structure. Under FR3 limits the self-motion set has two levels: several loops (IK branches), each cut into arcs by the limits (E2, E6). Tracing the periodic loop and cutting it at the limits (the author's suggestion) finds every arc on one loop. Covering everything still needs a seed per loop, and a way to tell when every loop has been found.
 3. Random IK covers poorly even when it respects the joint limits (E1), because most of its solutions land on other pieces. The traversal's advantage holds against a limit-aware baseline.
 4. Coverage volume is a misleading metric when samples can land on other pieces (E1). Manifold coverage and max gap should replace it.
-5. ℓ has to scale with the sample spacing and the use (E4, E6): ℓ ≈ 2β for accurate distances, while the author's ℓ = 1.0 gives a wider, smoother field at 2–17× the distance error.
+5. ℓ depends on the use and the sample spacing (E4, E6). ℓ ≈ 0.2 rad gives the most accurate distances from 0.1 to 0.5 rad spacing. The author's ℓ = 1.0 gives a wider, smoother field that projects just as well in their own sparse full-loop setup, at 2.3–17× the distance error, and it makes K close to singular with dense samples.
 6. The field is most useful as a fast warm start for Newton projection (E5).
 7. GP cost grows as N³ (E3), so task families and higher-dimensional manifolds need a sparse GP and better sampling.
 
@@ -188,5 +199,5 @@ Findings 2, 6 and 7 point toward the extensions in `~/thesis_concepts.md`: multi
 | `tables/e4_distance_field.csv` | E4, aggregated |
 | `tables/e5_projection.csv` | E5, aggregated |
 | `tables/e6_periodic_loop.csv` | E6 A, per target |
-| `tables/e6_author_hyperparameters.csv` | E6 B, aggregated |
+| `tables/e6_author_hyperparameters.csv` | E6 B, aggregated (including the author's full-loop setup) |
 | `figures/*.png` | The figures above |
