@@ -9,7 +9,7 @@ These results come from re-implementing Ishigaki, Vidal-Calleja, Ayusawa and Yos
 The code is in [`src/arm_redundancy`](../../../src/arm_redundancy). The experiments come from [`run_stage1.py`](run_stage1.py).
 
 ```zsh
-python3 docs/media/stage1_gpis/run_stage1.py --targets 100            # everything, about 2.5 min
+python3 docs/media/stage1_gpis/run_stage1.py --targets 100            # everything, about 4.5 min
 python3 docs/media/stage1_gpis/run_stage1.py --targets 100 --only E4  # one experiment; results.json is merged
 ```
 
@@ -17,20 +17,27 @@ Setup:
 - **Targets:** 100 random reachable poses T = fk(q_ref), with q_ref uniform inside the joint limits. The run is seeded with seed 0.
 - **Seeding:** each experiment starts its traversal from q_ref. That point is exactly on the manifold and inside the limits, and it is uniformly distributed, so the piece being studied isn't biased toward the joint-limit boundary. `find_seed` is measured separately in E2.
 - **Statistics:** every number is a **median over targets**. The CSVs also hold the interquartile ranges.
-- **Subset:** E1 and E2 use all 100 targets; E3–E5 use the first 20.
+- **Subset:** E1, E2 and E6 use all 100 targets; E3–E5 use the first 20.
 - **Raw data:** [`results.json`](results.json) records the commit, date and parameters, and [`tables/`](tables) holds the CSVs.
 
 ## Changes from the paper
 
+The first author (T. Ishigaki) confirmed points 1–3 below by email on 2026-11-30:
+- The Eq. 17 sign is a typo. Their code returns −∇φ and subtracts it, so the two signs cancel.
+- Eq. 12 should be a zero-mean GP with labels y = 1, following Log-GPIS (Wu et al., RA-L 2021). Labels of 1 make the log in Eq. 18 exactly 0 on the manifold.
+- The Franka experiments used periodic joints in [−π, π] and no real joint limits.
+- Fig. 7 used ℓ = 1.0 rad and σ = 1e-3.
+
+
 | | Paper | Here | Why |
 |---|---|---|---|
-| GP prior mean | Eq. 12 says the mean is 1 | Zero mean, fitted to y = 1 (Eq. 16 as written) | A mean of 1 fitted to labels y = 1 gives φ ≡ 1 everywhere. Eq. 16 is really a zero-mean GP |
-| Gradient (Eq. 17) | −Σ αᵢ k (q̂ᵢ − q)/ℓ² | +Σ αᵢ k (q̂ᵢ − q)/ℓ² | The printed sign points away from the manifold. Checked against finite differences in `test_gpis.py` |
-| Joint domain | Every joint wrapped to [−π, π] (Sec. III-A); limits not reported on the Franka | The URDF joint-limit box, no wrapping | FR3 joint 6 spans [0.44, 4.62] rad, which crosses π. A walk stops at a limit, then goes the other way from the seed |
+| 1. GP prior mean | Eq. 12 says the mean is 1 | Zero mean, fitted to y = 1 (Eq. 16 as written) | A mean of 1 fitted to labels y = 1 gives φ ≡ 1 everywhere. Eq. 16 is really a zero-mean GP |
+| 2. Gradient (Eq. 17) | −Σ αᵢ k (q̂ᵢ − q)/ℓ² | +Σ αᵢ k (q̂ᵢ − q)/ℓ² | The printed sign points away from the manifold. Checked against finite differences in `test_gpis.py` |
+| 3. Joint domain | Every joint wrapped to [−π, π] (Sec. III-A); no real joint limits on the Franka | The URDF joint-limit box, no wrapping | FR3 joint 6 spans [0.44, 4.62] rad, which crosses π. A walk stops at a limit, then goes the other way from the seed |
 | IK (seed and baseline) | Gauss–Newton (Eq. 6); the baseline solver isn't specified | Damped Gauss–Newton, optionally **limit-aware**: q is clipped into the limits after every step. Both versions are reported | Plain Gauss–Newton converges outside the limits on most attempts, which makes it a weak baseline |
 | Coverage volume | Grid with spacing 0.05 | Monte Carlo inside the box around the samples, widened by ε | A 7-D grid would have about 10¹⁴ cells. The Monte Carlo estimate is checked against the analytic 7-D ball volume in `test_baseline.py` |
 | Extra metrics | — | Manifold coverage (fraction of a dense 0.01-rad trace within ε = 0.1 of a sample) and max gap | Coverage volume rewards spread, not coverage (see E1) |
-| Hyperparameters | Not given | σ = 0.01; ℓ swept in E4, ℓ = 0.2 used elsewhere | — |
+| Hyperparameters | Not given in the paper (ℓ = 1.0, σ = 1e-3 per the author) | σ = 0.01; ℓ swept in E4, ℓ = 0.2 used elsewhere | Compared with the author's values in E6 |
 
 ## E1: sampling, traversal against random IK (paper Table I)
 
@@ -114,13 +121,48 @@ Each radius has 600 starts, each 0.25–1 rad from the manifold. Success means c
 
 One GP step (40 µs) lands within about 0.01 rad of the intended piece from as far as 1 rad away. Newton from the raw start drifts to another piece, or outside the limits, up to 39% of the time. Used as a warm start, the paper's field makes projection reliable and cuts the Newton iterations to 2.
 
+## E6: the author's suggestions (periodic loop, and their hyperparameters)
+
+### A. Trace the loop with periodic joints, then cut it at the joint limits
+The author suggested this for a real robot. From each q_ref, walk the manifold with joints wrapped to [−π, π] and no limits until the loop closes, then keep the stretches inside the FR3 limits. FR3 joint 6 crosses π, so each wrapped value is mapped to its in-limit equivalent (q + 2πk) before the check. The reference set of pieces comes from dense traces of 300 limit-aware random IK attempts per target. A piece counts as found when its trace lies within 0.03 rad of the method's samples (median distance).
+
+| | In-limit walk (ours) | Periodic loop, then cut (author) |
+|---|---|---|
+| Loops that close in periodic joint space | — | 100 of 100, median length 12.6 rad |
+| In-limit arcs per seed | 1 | median 2 (1–6) |
+| Reference pieces found from one seed | 1 (15% of the reference) | median 2 (32%) |
+| Targets where one seed's loop contains every piece | — | **0 of 100** |
+| Pieces on other loops | — | median 6 (IQR 3.75–8) |
+| Time at β = 0.01 | 37 ms | 123 ms |
+
+The reference set has a median of 8 pieces per target (2–16).
+
+![E6](figures/fig_e6_periodic_loop.png)
+
+- **The author's method finds about twice as many pieces per seed.** One seed gives every arc on its loop, at about 3× the time, because the walk also covers the stretches outside the limits. The arc structure it shows is the same one E2 found.
+- **One loop never contains everything.** The rest of the pieces lie on other loops, which are separate IK branches (elbow and wrist flips). So the FR3 self-motion set has two levels: **several loops, each cut into several arcs by the joint limits.** Within a loop, the author's method handles discovery. Discovering every loop, and knowing when they've all been found, is still open.
+
+### B. The author's hyperparameters (ℓ = 1.0, σ = 1e-3) against ours (ℓ = 0.2, σ = 1e-2)
+Both are fitted to the same in-limit arcs from q_ref, with 96–100 targets.
+
+| β | Settings | Distance RMSE [rad] | min φ between samples | φ at 2 rad | Condition number of K | GP step, then Newton, from 1 rad |
+|---|---|---|---|---|---|---|
+| 0.5 | ours | **0.039** | 0.85 | 1e-152 | 1.2 | **98.7%** |
+| 0.5 | author | 0.083 | 1.00 | 9e-7 | 3.5e4 | 95.6% |
+| 0.1 | ours | **0.0045** | 1.00 | 2e-152 | 5e4 | **96.0%** |
+| 0.1 | author | 0.077 | 1.00 | 9e-7 | **2e7** | 89.0% |
+
+- **The author's ℓ gives a smoother field that reaches further,** with no dips between samples and a non-zero value 2 rad away.
+- **Its distances are 2–17× less accurate on these arcs,** and with dense samples K is close to singular.
+- **This matches how they used it.** They fitted about 34 samples over a whole 12-rad loop and followed gradients to the manifold (Fig. 7). A wide ℓ helps there. For accurate distances, ℓ ≈ 2β is better (E4). The right ℓ depends on the sample spacing and on what the field is used for.
+
 ## Findings
 
-1. Both paper errors are confirmed: the mean of 1 contradicts Eq. 16, and Eq. 17's sign is wrong.
-2. Wrapping joints to [−π, π] hides the real structure. Under FR3 limits the self-motion manifold is almost always several disconnected arcs (E2). Covering it fully needs several seeds and a way to tell when every piece has been found.
+1. Both paper errors are confirmed, by finite differences and by the first author: the mean of 1 contradicts Eq. 16, and Eq. 17's sign is wrong.
+2. Wrapping joints to [−π, π] hides the real structure. Under FR3 limits the self-motion set has two levels: several loops (IK branches), each cut into arcs by the limits (E2, E6). Tracing the periodic loop and cutting it at the limits (the author's suggestion) finds every arc on one loop. Covering everything still needs a seed per loop, and a way to tell when every loop has been found.
 3. Random IK covers poorly even when it respects the joint limits (E1), because most of its solutions land on other pieces. The traversal's advantage holds against a limit-aware baseline.
 4. Coverage volume is a misleading metric when samples can land on other pieces (E1). Manifold coverage and max gap should replace it.
-5. ℓ has to scale with the sample spacing (E4): ℓ ≈ 2β. The paper doesn't report it, yet it changes the distance error by a factor of 10.
+5. ℓ has to scale with the sample spacing and the use (E4, E6): ℓ ≈ 2β for accurate distances, while the author's ℓ = 1.0 gives a wider, smoother field at 2–17× the distance error.
 6. The field is most useful as a fast warm start for Newton projection (E5).
 7. GP cost grows as N³ (E3), so task families and higher-dimensional manifolds need a sparse GP and better sampling.
 
@@ -145,4 +187,6 @@ Findings 2, 6 and 7 point toward the extensions in `~/thesis_concepts.md`: multi
 | `tables/e3_timing.csv` | E3, per target |
 | `tables/e4_distance_field.csv` | E4, aggregated |
 | `tables/e5_projection.csv` | E5, aggregated |
+| `tables/e6_periodic_loop.csv` | E6 A, per target |
+| `tables/e6_author_hyperparameters.csv` | E6 B, aggregated |
 | `figures/*.png` | The figures above |
