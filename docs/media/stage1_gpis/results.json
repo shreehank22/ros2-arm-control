@@ -4,8 +4,8 @@
     "targets": 100,
     "target_seed": "q_ref",
     "subset_targets": 20,
-    "commit": "93cb995",
-    "date": "2026-11-29T15:55:31",
+    "commit": "3f661fe",
+    "date": "2026-11-30T12:23:34",
     "betas": [
       1.5,
       1.0,
@@ -953,5 +953,134 @@
         "newton_iters_median": 5.0
       }
     ]
+  },
+  "E6": {
+    "periodic_loop": {
+      "ref_pieces": {
+        "median": 8.0,
+        "q25": 6.0,
+        "q75": 10.25,
+        "mean": 8.31,
+        "min": 2.0,
+        "max": 16.0,
+        "count": 100
+      },
+      "loop_length_rad": {
+        "median": 12.603604057448111,
+        "q25": 10.299945596407392,
+        "q75": 14.192151570791548,
+        "mean": 12.391290468811592,
+        "min": 2.9790757736408313,
+        "max": 21.66888200645858,
+        "count": 100
+      },
+      "arcs_from_loop": {
+        "median": 2.0,
+        "q25": 2.0,
+        "q75": 3.0,
+        "mean": 2.34,
+        "min": 1.0,
+        "max": 6.0,
+        "count": 100
+      },
+      "found_ours": {
+        "median": 1.0,
+        "q25": 1.0,
+        "q75": 1.0,
+        "mean": 1.0,
+        "min": 1.0,
+        "max": 1.0,
+        "count": 100
+      },
+      "found_author": {
+        "median": 2.0,
+        "q25": 2.0,
+        "q75": 3.0,
+        "mean": 2.33,
+        "min": 1.0,
+        "max": 6.0,
+        "count": 100
+      },
+      "pieces_on_other_loops": {
+        "median": 6.0,
+        "q25": 3.75,
+        "q75": 8.0,
+        "mean": 5.97,
+        "min": 1.0,
+        "max": 11.0,
+        "count": 100
+      },
+      "time_ours_ms": {
+        "median": 36.878255999909015,
+        "q25": 23.40173474999574,
+        "q75": 65.95359549987734,
+        "mean": 44.45450956995046,
+        "min": 2.5050489994100644,
+        "max": 131.7354239999986,
+        "count": 100
+      },
+      "time_author_ms": {
+        "median": 122.58533449994502,
+        "q25": 103.25381025018032,
+        "q75": 141.06065750002017,
+        "mean": 123.23036962004153,
+        "min": 29.02332200028468,
+        "max": 207.73455500057025,
+        "count": 100
+      },
+      "loops_closed": 100,
+      "frac_found_ours": 0.14580964868464869,
+      "frac_found_author": 0.31641758241758244,
+      "new_pieces_author_total": 1,
+      "targets_loop_covers_all": 0.0
+    },
+    "author_hyperparameters": [
+      {
+        "beta": 0.5,
+        "params": "ours",
+        "targets": 96,
+        "n_median": 8.0,
+        "rmse_median": 0.0385232421234825,
+        "phi_mid_min_median": 0.8467732834332191,
+        "phi_2rad_median": 1.0135490646247292e-152,
+        "cond_K_median": 1.2191169815446257,
+        "proj_success_1rad_mean": 0.9871527777777778
+      },
+      {
+        "beta": 0.5,
+        "params": "author",
+        "targets": 96,
+        "n_median": 8.0,
+        "rmse_median": 0.08334087849909963,
+        "phi_mid_min_median": 1.0004940617808322,
+        "phi_2rad_median": 8.810405577986112e-07,
+        "cond_K_median": 34995.93542029649,
+        "proj_success_1rad_mean": 0.9555555555555557
+      },
+      {
+        "beta": 0.1,
+        "params": "ours",
+        "targets": 100,
+        "n_median": 37.0,
+        "rmse_median": 0.004510842276061932,
+        "phi_mid_min_median": 0.9989643413051719,
+        "phi_2rad_median": 2.2136338863866683e-152,
+        "cond_K_median": 49671.53921304837,
+        "proj_success_1rad_mean": 0.9603333333333335
+      },
+      {
+        "beta": 0.1,
+        "params": "author",
+        "targets": 100,
+        "n_median": 37.0,
+        "rmse_median": 0.07709834564886614,
+        "phi_mid_min_median": 0.9999995772456632,
+        "phi_2rad_median": 9.488405050891523e-07,
+        "cond_K_median": 21058614.252255984,
+        "proj_success_1rad_mean": 0.8896666666666668
+      }
+    ],
+    "author_ell": 1.0,
+    "author_sigma": 0.001
   }
 }
