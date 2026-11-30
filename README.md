@@ -182,7 +182,7 @@ Videos, plots, the planned trajectories, run logs and the script to regenerate t
 
 - Jacobian-guided traversal is 12–31× faster than random IK, even when the IK is limit-aware. At β = 0.1 rad it covers the whole manifold, where random IK covers 22–30%: over 80% of random IK solutions land on other pieces.
 - Under the FR3 joint limits, 98% of the manifolds are arcs, not loops: each pose has several loops (IK branches), each cut by the limits into arcs, for 2–16 disconnected pieces in total. Following the author's suggestion of tracing the periodic loop and then cutting it at the limits finds about twice as many pieces per seed, but never all of them.
-- With the length-scale set to about twice the sample spacing, the GP distance field is accurate to under 0.005 rad.
+- With a length-scale of about 0.2 rad, the GP distance field is accurate to under 0.005 rad. The author's ℓ = 1.0 projects just as well in their sparse full-loop setup, but with 2.3× the distance error.
 - One GP projection step (about 40 µs) followed by Newton reaches the intended piece 94% of the time from 1 rad away, against 61% for Newton alone.
 
 ![GPIS field slices](docs/media/stage1_gpis/figures/fig_fields.png)
