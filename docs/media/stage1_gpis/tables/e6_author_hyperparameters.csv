@@ -1,0 +1,5 @@
+beta,params,targets,n_median,rmse_median,phi_mid_min_median,phi_2rad_median,cond_K_median,proj_success_1rad_mean
+0.5,ours,96,8,0.0385232,0.846773,1.01355e-152,1.21912,0.987153
+0.5,author,96,8,0.0833409,1.00049,8.81041e-07,34995.9,0.955556
+0.1,ours,100,37,0.00451084,0.998964,2.21363e-152,49671.5,0.960333
+0.1,author,100,37,0.0770983,1,9.48841e-07,2.10586e+07,0.889667
