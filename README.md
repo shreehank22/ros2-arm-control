@@ -178,10 +178,10 @@ Videos, plots, the planned trajectories, run logs and the script to regenerate t
 
 ## Null-space manifold (GPIS)
 
-`arm_redundancy` re-implements Ishigaki et al., *Implicit Null-space Manifold Generation for Redundant Robotic Systems* (arXiv:2605.25770), on the FR3 with its real joint limits. It fixes two errors in the paper: the GP's prior mean, and the sign of the gradient in Eq. 17. Results over 100 target poses:
+`arm_redundancy` re-implements Ishigaki et al., *Implicit Null-space Manifold Generation for Redundant Robotic Systems* (arXiv:2605.25770), on the FR3 with its real joint limits. It fixes two errors in the paper, the GP's prior mean and the sign of the gradient in Eq. 17, both confirmed by the first author. Results over 100 target poses:
 
 - Jacobian-guided traversal is 12–31× faster than random IK, even when the IK is limit-aware. At β = 0.1 rad it covers the whole manifold, where random IK covers 22–30%: over 80% of random IK solutions land on other pieces.
-- Under the FR3 joint limits, 98% of the manifolds are arcs, not loops, and each target has 2–12 disconnected pieces.
+- Under the FR3 joint limits, 98% of the manifolds are arcs, not loops: each pose has several loops (IK branches), each cut by the limits into arcs, for 2–16 disconnected pieces in total. Following the author's suggestion of tracing the periodic loop and then cutting it at the limits finds about twice as many pieces per seed, but never all of them.
 - With the length-scale set to about twice the sample spacing, the GP distance field is accurate to under 0.005 rad.
 - One GP projection step (about 40 µs) followed by Newton reaches the intended piece 94% of the time from 1 rad away, against 61% for Newton alone.
 
