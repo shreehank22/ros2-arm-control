@@ -47,6 +47,7 @@ E5_QUERIES = 30
 N_SUBSET = 20                         # targets used by E3-E5
 E6_IK_ATTEMPTS = 300                  # limit-aware IK attempts for the reference piece set
 E6_TOL = 0.03                         # piece match tolerance [rad]
+E6_LOOP_SAMPLES = 34                  # Ishigaki et al. Table II, Franka
 AUTHOR_ELL, AUTHOR_SIGMA = 1.0, 1e-3  # Ishigaki et al. Fig. 7 (author's email, 2026-11-30)
 
 # Chart palette: validated categorical slots 1-2 (blue, orange) + recessive chrome.
@@ -408,17 +409,22 @@ def wrap(q):
     return (q + np.pi) % TWO_PI - np.pi
 
 
-def periodic_loop(task, q_seed, beta, eps=1e-6, max_steps=20000):
-    """Author's suggestion: walk the manifold with periodic joints (wrapped, no limits)."""
+def periodic_loop(task, q_seed, beta, eps=1e-6, max_steps=20000, unwrapped=False):
+    """Author's suggestion: walk the manifold with periodic joints (no limits).
+
+    Closure is tested modulo 2*pi. With unwrapped=True the samples keep continuous joint
+    values (no wrapping), so a Euclidean-kernel GP sees one smooth curve.
+    """
     t0 = time.perf_counter()
-    q = wrap(q_seed.copy())
+    q = q_seed.copy() if unwrapped else wrap(q_seed.copy())
     seed, S, v_prev = q.copy(), [q], None
     for _ in range(max_steps):
         v, _ = null_direction(task.jacobian(q), v_prev)
         qn, _, ok = project(task, q + beta * v, eps)
         if not ok:
             return np.array(S), 'proj_fail', 1e3 * (time.perf_counter() - t0)
-        qn = wrap(qn)
+        if not unwrapped:
+            qn = wrap(qn)
         if len(S) > 3 and np.linalg.norm(wrap(qn - seed)) < beta:
             return np.array(S), 'closed', 1e3 * (time.perf_counter() - t0)
         S.append(qn)
@@ -476,6 +482,23 @@ def covers(piece, sets):
     return bool(sets) and np.median(cKDTree(np.vstack(sets)).query(piece)[0]) <= E6_TOL
 
 
+def eval_gp(task, Xs, G, ell, sig, rng):
+    """Distance RMSE, tube connectivity, conditioning and projection success of one GP fit."""
+    gp = GPIS(Xs, ell=ell, sigma=sig)
+    rmse, _ = B.distance_rmse(gp, G, rng, n_query=1000)
+    mid = 0.5 * (Xs[1:] + Xs[:-1])
+    succ = 0
+    for qs in near_manifold_queries(G, rng, E5_QUERIES, 1.0):
+        qg = gp.project(qs)
+        if not np.all(np.isfinite(qg)):   # phi underflows to 0 far from sparse samples
+            continue
+        qn, _, ok = project(task, qg)
+        succ += bool(ok and np.min(np.linalg.norm(wrap(G - qn), axis=1)) <= 0.02)
+    return {'n': len(Xs), 'rmse': float(rmse), 'phi_mid_min': float(gp.phi(mid).min()),
+            'phi_2rad': float(gp.phi(Xs[0] + 2.0)[0]), 'cond_K': float(np.linalg.cond(gp.K)),
+            'proj_success_1rad': succ / E5_QUERIES}
+
+
 def run_e6(task, targets, rng):
     """Author's suggestions: (A) periodic loop then restrict to limits; (B) l=1.0, sigma=1e-3."""
     rows_a, rows_b = [], []
@@ -502,25 +525,27 @@ def run_e6(task, targets, rng):
                        'pieces_on_other_loops': len(pieces) - sum(on_loop),
                        'time_ours_ms': xi['time_ms'], 'time_author_ms': t_author})
         G = pieces[0]
-        tree = cKDTree(G)
+        sets = []
         for beta in E4_BETAS:
             Xs, _ = traverse(task, q_ref, beta)
-            if len(Xs) < 2:
-                continue
-            mid = 0.5 * (Xs[1:] + Xs[:-1])
-            for name, ell, sig in (('ours', ELL_DEFAULT, SIGMA_DEFAULT),
-                                   ('author', AUTHOR_ELL, AUTHOR_SIGMA)):
-                gp = GPIS(Xs, ell=ell, sigma=sig)
-                rmse, _ = B.distance_rmse(gp, G, rng, n_query=1000)
-                succ = 0
-                for qs in near_manifold_queries(G, rng, E5_QUERIES, 1.0):
-                    qn, _, ok = project(task, gp.project(qs))
-                    succ += bool(ok and tree.query(qn)[0] <= 0.02)
-                rows_b.append({'target': ti, 'beta': beta, 'params': name, 'n': len(Xs),
-                               'rmse': float(rmse), 'phi_mid_min': float(gp.phi(mid).min()),
-                               'phi_2rad': float(gp.phi(Xs[0] + 2.0)[0]),
-                               'cond_K': float(np.linalg.cond(gp.K)),
-                               'proj_success_1rad': succ / E5_QUERIES})
+            if len(Xs) >= 2:
+                sets.append(('arc, beta=%g' % beta, beta, Xs, G))
+        # Fig. 7 setup: ~34 samples spread over the whole periodic loop (unwrapped values)
+        G_loop, st, _ = periodic_loop(task, q_ref, BETA_FINE, unwrapped=True)
+        if st == 'closed':
+            L = float(np.linalg.norm(np.diff(G_loop, axis=0), axis=1).sum())
+            beta_loop = L / E6_LOOP_SAMPLES
+            Xl, _, _ = periodic_loop(task, q_ref, beta_loop, unwrapped=True)
+            sets.append(('full loop, n~%d' % E6_LOOP_SAMPLES, beta_loop, Xl, G_loop))
+        for set_name, beta, Xs, Gs in sets:
+            settings = (('ours (l=0.2)', ELL_DEFAULT, SIGMA_DEFAULT),
+                        ('l=2*beta', 2 * beta, SIGMA_DEFAULT),
+                        ('author (l=1.0)', AUTHOR_ELL, AUTHOR_SIGMA))
+            for name, ell, sig in settings:
+                row = eval_gp(task, Xs, Gs, ell, sig, rng)
+                row.update({'target': ti, 'sample_set': set_name, 'beta': beta,
+                            'params': name, 'ell': ell, 'sigma': sig})
+                rows_b.append(row)
         print('  E6 target %d/%d' % (ti + 1, len(targets)), flush=True)
     sa = {k: summarize([r[k] for r in rows_a]) for k in (
         'ref_pieces', 'loop_length_rad', 'arcs_from_loop', 'found_ours', 'found_author',
@@ -532,11 +557,11 @@ def run_e6(task, targets, rng):
     sa['new_pieces_author_total'] = sum(r['new_pieces_author'] for r in rows_a)
     sa['targets_loop_covers_all'] = sum(r['pieces_on_other_loops'] == 0 for r in rows_a)
     table_b = []
-    for beta in E4_BETAS:
-        for name in ('ours', 'author'):
-            sel = [r for r in rows_b if r['beta'] == beta and r['params'] == name]
-            line = {'beta': beta, 'params': name, 'targets': len(sel)}
-            for k in ('n', 'rmse', 'phi_mid_min', 'phi_2rad', 'cond_K'):
+    for set_name in dict.fromkeys(r['sample_set'] for r in rows_b):
+        for name in ('ours (l=0.2)', 'l=2*beta', 'author (l=1.0)'):
+            sel = [r for r in rows_b if r['sample_set'] == set_name and r['params'] == name]
+            line = {'sample_set': set_name, 'params': name, 'targets': len(sel)}
+            for k in ('n', 'beta', 'ell', 'rmse', 'phi_mid_min', 'phi_2rad', 'cond_K'):
                 line[k + '_median'] = summarize([r[k] for r in sel])['median']
             line['proj_success_1rad_mean'] = float(np.mean([r['proj_success_1rad'] for r in sel]))
             table_b.append(line)
@@ -800,6 +825,40 @@ def fig_e6(rows, out):
     plt.close(fig)
 
 
+def fig_e6_hyper(table, out):
+    sets = list(dict.fromkeys(r['sample_set'] for r in table))
+    params = (('ours (l=0.2)', C_TRAV), ('l=2*beta', C_RIK), ('author (l=1.0)', C_RIKL))
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.9), constrained_layout=True)
+    x = np.arange(len(sets))
+    w = 0.26
+    for k, (name, color) in enumerate(params):
+        rm = [next(r['rmse_median'] for r in table if r['sample_set'] == s and r['params'] == name)
+              for s in sets]
+        ps = [next(r['proj_success_1rad_mean'] for r in table
+                   if r['sample_set'] == s and r['params'] == name) for s in sets]
+        axes[0].bar(x + (k - 1) * w, rm, width=w - 0.03, color=color, label=name)
+        axes[1].bar(x + (k - 1) * w, ps, width=w - 0.03, color=color, label=name)
+    axes[0].set_yscale('log')
+    axes[0].set_ylabel('distance RMSE [rad] (log)')
+    axes[0].set_title('distance-field error', fontsize=10)
+    axes[1].set_ylim(0.8, 1.0)
+    axes[1].set_ylabel('fraction reaching the manifold')
+    axes[1].set_title('GP step, then Newton, from 1 rad', fontsize=10)
+    for ax in axes:
+        ax.set_xticks(x)
+        ax.set_xticklabels(sets)
+        style_axes(ax)
+        ax.grid(axis='x', visible=False)
+    h, lab = axes[0].get_legend_handles_labels()
+    fig.legend(h, lab, loc='upper center', bbox_to_anchor=(0.5, 0.0), ncol=3, frameon=False,
+               fontsize=9, labelcolor=INK2)
+    fig.suptitle("E6: GP hyperparameters, ours vs the author's (l = 1.0, sigma = 1e-3), "
+                 'median over targets', color=INK, fontsize=11)
+    fig.savefig(os.path.join(out, 'figures', 'fig_e6_hyperparameters.png'), dpi=150,
+                bbox_inches='tight')
+    plt.close(fig)
+
+
 # ----------------------------------------------------------------------------- main
 
 HERE_OUT = [HERE]
@@ -861,6 +920,7 @@ def main():
         results['E6'] = {'periodic_loop': summary_a, 'author_hyperparameters': table_b,
                          'author_ell': AUTHOR_ELL, 'author_sigma': AUTHOR_SIGMA}
         fig_e6(rows, out)
+        fig_e6_hyper(table_b, out)
     if 'F' in only:
         T, q0 = targets[0]
         fig_samples(task, T, q0, np.random.default_rng([args.seed, 6]), out)
