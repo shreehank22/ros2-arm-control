@@ -1,0 +1,4 @@
+goal,goal_risk,found,trials,nodes,path_duration_s,mc_collision_rate
+random IK,0.0973565,0,10,1529.6,,
+min risk,4.90825e-07,10,10,183.4,10.652,0.002
+min risk near start,5.13794e-07,10,10,127.2,9.589,0.006
