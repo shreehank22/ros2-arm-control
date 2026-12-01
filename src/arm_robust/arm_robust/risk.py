@@ -21,29 +21,32 @@ def box_cov(box, P_c):
         return box[0], box[1], box[2]
     return box[0], box[1], P_c
 
+def box_arrays(boxes, P_c):
+    lo = np.array([b[0] for b in boxes], dtype=float)
+    hi = np.array([b[1] for b in boxes], dtype=float)
+    pc = np.zeros((len(boxes), 3))
+    for n, box in enumerate(boxes):
+        P_cj = box_cov(box, P_c)[2]
+        if P_cj is not None:
+            pc[n] = np.diag(P_cj)
+    return lo, hi, pc
+
 def config_risk(task,spheres,q,P,boxes,P_c=None):
-    if P_c is None:
-        P_c = np.zeros((3,3))
+    if len(boxes) == 0:
+        return 0.0
 
     p,r,Jp = sphere_world(task,spheres,q)
+    lo,hi,pc = box_arrays(boxes, P_c)
 
-    delta = 0.0
+    var = np.einsum('sij,jk,sik->si', Jp, P, Jp)
+    s = np.sqrt(2*np.maximum(var[:,None,:] + pc[None], 1e-18))
+    up = 0.5*(1 + erf((hi[None] + r[:,None,None] - p[:,None,:])/s))
+    down = 0.5*(1 + erf((p[:,None,:] - lo[None] + r[:,None,None])/s))
 
-    for i in range(len(p)):
-
-        sum_s = Jp[i]@P@Jp[i].T
-        
-        for box in boxes:
-            lo,hi,P_cj = box_cov(box, P_c)
-            delta += box_risk(p[i], r[i], sum_s+P_cj, lo, hi)
-
-    return delta
+    return float(np.minimum(np.minimum(up, down).min(axis=2), 1.0).sum())
 
 def path_risk(task,spheres,Q,A,c,P_w,m0,P0,boxes,P_c=None):
     
-    if P_c is None:
-        P_c = np.zeros((3,3))
-
     m, P = propogate(A,c,P_w,m0,P0,len(Q)-1)
 
     n = len(Q)
@@ -55,36 +58,23 @@ def path_risk(task,spheres,Q,A,c,P_w,m0,P0,boxes,P_c=None):
     return delta, m[-1], P[-1]
 
 def offline_feasible(task,spheres,q,P,boxes,p_safe,P_c=None):
-
-    if P_c is None:
-        P_c = np.zeros((3,3))
+    if len(boxes) == 0:
+        return True
 
     p,r,Jp = sphere_world(task,spheres,q)
+    lo,hi,pc = box_arrays(boxes, P_c)
 
     B = len(p)*len(boxes)
-    if B == 0:
-        return True
     gamma = (1 - p_safe)/B
     k = np.sqrt(2)*erfinv(1 - 2*gamma)
 
-    for i in range(len(p)):
+    var = np.einsum('sij,jk,sik->si', Jp, P, Jp)
+    b_bar = k*np.sqrt(var[:,None,:] + pc[None])
+    v_plus = p[:,None,:] - (hi[None] + r[:,None,None])
+    v_minus = (lo[None] - r[:,None,None]) - p[:,None,:]
+    ok = ((v_plus >= b_bar) | (v_minus >= b_bar)).any(axis=2)
 
-        sum_s = Jp[i]@P@Jp[i].T
-
-        for box in boxes:
-            lo,hi,P_cj = box_cov(box, P_c)
-            ok = False
-            for ax in range(3):
-                b_bar = k*np.sqrt(sum_s[ax,ax]+P_cj[ax,ax])
-                v_plus = p[i][ax] - (hi[ax] + r[i])
-                v_minus = (lo[ax] - r[i]) - p[i][ax]
-                if v_plus >= b_bar or v_minus >= b_bar:
-                    ok = True
-                    break
-            if not ok:
-                return False
-
-    return True
+    return bool(ok.all())
 
 def path_feasible_offline(task,spheres,Q,A,c,P_w,m0,P0,boxes,p_safe,P_c=None):
 
