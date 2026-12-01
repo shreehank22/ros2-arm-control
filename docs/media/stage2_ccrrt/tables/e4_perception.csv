@@ -1,0 +1,6 @@
+row,mode,p_safe,trials,time_per_node_ms,path_found,path_duration_s,safe_to_goal,mc_collision_rate,min_clearance_mm,rejected
+Nominal RRT,nominal,,10,340.705,10,8.845,4,0.625,2.61318,576
+Offline CC-RRT 0.5,offline,0.5,10,127.415,10,10.724,10,0.001,32.4377,639.9
+Online CC-RRT 0.5,online,0.5,10,385.239,10,10.772,8,0.347,7.01768,342.6
+Online CC-RRT 0.9,online,0.9,10,352.038,10,8.802,10,0.076,15.4218,471.4
+Online CC-RRT 0.99,online,0.99,10,332.844,10,10.668,10,0.0015,27.3109,599.9
