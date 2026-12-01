@@ -1,0 +1,3 @@
+setting,found,trials,clearance_uncertain_box_mm,clearance_other_boxes_mm,path_duration_s,mc_collision_rate
+uncertain obstacles,10,10,44.1809,8.51436,7.742,0.0015
+process only,10,10,22.6417,3.65181,9.622,0.095
