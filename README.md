@@ -12,7 +12,7 @@ A ROS 2 Jazzy simulation and control stack for a Franka FR3 arm with the Franka 
 - `arm_bringup`: launch files for the full system, with or without MoveIt, and `planning_scene_setup`, which adds the platform and the ground to MoveIt's planning scene
 - `arm_description`: RViz display launch
 - `arm_redundancy`: Python library for the FR3's self-motion manifold: Jacobian-guided sampling, a Gaussian process implicit surface (GPIS) with distance, gradient and projection queries, and a random-IK baseline with evaluation metrics
-- `arm_robust`: Python library for chance-constrained planning: a tracking-error model fitted from the FR3 logs, a sphere model of the arm, the CC-RRT risk bound (online and offline), the CC-RRT planner and a Monte Carlo collision check
+- `arm_robust`: Python library for chance-constrained planning: a tracking-error model fitted from the simulated FR3's tracking logs, a sphere model of the arm, the CC-RRT risk bound (online and offline), the CC-RRT planner and a Monte Carlo collision check
 
 ## How it fits together
 
@@ -192,11 +192,11 @@ The method changes, all results, figures and the script to regenerate them are i
 
 ## Chance-constrained planning (CC-RRT)
 
-`arm_robust` re-implements Luders, Kothari and How, *Chance Constrained RRT for Probabilistic Robustness to Environmental Uncertainty* (AIAA GNC 2010), for the whole FR3 arm. The arm is modelled as 32 spheres, its tracking error as e_{t+1} = A e_t + c + w fitted from the robot's own logs, and obstacles as boxes with optional position uncertainty. Results, with 10 trials per planner:
+`arm_robust` re-implements Luders, Kothari and How, *Chance Constrained RRT for Probabilistic Robustness to Environmental Uncertainty* (AIAA GNC 2010), for the whole FR3 arm. The arm is modelled as 32 spheres, its tracking error as e_{t+1} = A e_t + c + w fitted from the Gazebo tracking logs, and obstacles as boxes with optional position uncertainty. Results, with 10 trials per planner:
 
 - The paper's Tables 1–2 are reproduced on the FR3. With 1 cm obstacle uncertainty, nominal RRT reaches the goal safely in 2/10 and 4/10 executions, with a 58–63% collision rate. Online CC-RRT at p_safe = 0.99 is safe 10/10, with a 0.15–0.35% collision rate and about 27 mm of clearance. Offline CC-RRT at 0.5 behaves like online at 0.99, as in the paper.
 - The risk bound never failed against Monte Carlo through real forward kinematics (72 cases). It is exact when one face of a box decides the risk, and about 8× conservative at corners.
-- On the FR3, obstacle uncertainty matters far more than tracking noise: the arm tracks to 1–3 mm at the hand, so the chance constraints mainly protect against perception error. Safety also costs little: safe paths are about 2 s longer, against 46% longer in the paper.
+- In simulation, obstacle uncertainty matters far more than tracking noise: the arm tracks to 1–3 mm at the hand, so the chance constraints mainly protect against perception error. Safety also costs little: safe paths are about 2 s longer, against 46% longer in the paper.
 - Choosing the goal configuration on the Stage 1 self-motion manifold can turn an unreachable goal (a collision-free IK solution with 9.7% risk) into a safe one (risk 5e-7), shown for one goal pose.
 
 ![CC-RRT results, simple scene](docs/media/stage2_ccrrt/figures/fig_e3_table.png)
