@@ -3,7 +3,7 @@
 
 Follows Luders, Kothari & How, "Chance Constrained RRT for Probabilistic Robustness to
 Environmental Uncertainty" (AIAA GNC 2010), Sec. VI, on the 7-DoF FR3 with a tracking-error
-model identified from the robot's own logs.
+model identified from the simulated FR3's tracking logs (docs/media/fr3_trajectories/logs).
 
     python3 docs/media/stage2_ccrrt/run_stage2.py
     python3 docs/media/stage2_ccrrt/run_stage2.py --only E3 --trials 3
