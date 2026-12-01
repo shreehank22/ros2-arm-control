@@ -1,6 +1,6 @@
 # Stage 2: chance-constrained RRT (CC-RRT) on the FR3
 
-These results come from re-implementing Luders, Kothari and How, *Chance Constrained RRT for Probabilistic Robustness to Environmental Uncertainty* (AIAA GNC 2010), on the 7-DoF Franka FR3. In the paper, a 2-D point mass with known linear dynamics plans among boxes. Here the whole arm plans in joint space, under a tracking-error model identified from the FR3's own logs. The pipeline has four steps:
+These results come from re-implementing Luders, Kothari and How, *Chance Constrained RRT for Probabilistic Robustness to Environmental Uncertainty* (AIAA GNC 2010), on the 7-DoF Franka FR3. In the paper, a 2-D point mass with known linear dynamics plans among boxes. Here the whole arm plans in joint space, under a tracking-error model identified from tracking logs of the **simulated** FR3 (Gazebo, with this project's PD + gravity-compensation controller; see [fr3_trajectories](../fr3_trajectories/README.md)). No real-robot data is used. The pipeline has four steps:
 
 1. **Tracking-error model.** e = q_meas − q_des is fitted as e_{t+1} = A e_t + c + w, with w ~ N(0, P_w). The mean and covariance are then propagated along each tree edge (eqs. 13–14, 33–34).
 2. **Sphere model of the arm.** Each link's collision mesh is covered by 4 spheres (32 in all; link 0 is fixed and left out). Each sphere's centre covariance is J_p P J_pᵀ.
@@ -35,7 +35,7 @@ Setup:
 
 | | Paper | Here | Why |
 |---|---|---|---|
-| System model | Known LTI double integrator with a feedback law; A + BK in eq. 34 | A, c, P_w identified from 5 FR3 tracking logs (A is diagonal, from per-joint least squares) | The FR3's tracking loop is the closed-loop system. Its error dynamics are what the planner has to predict |
+| System model | Known LTI double integrator with a feedback law; A + BK in eq. 34 | A, c, P_w identified from 5 tracking logs of the simulated FR3 (Gazebo, PD + gravity compensation; A is diagonal, from per-joint least squares) | The FR3's tracking loop is the closed-loop system. Its error dynamics are what the planner has to predict |
 | Model calibration | Not needed | a clipped to 0.999. Then c = (I − A) ē and P_w is rescaled, so that m∞ and diag P∞ equal the measured mean and variance | a ≈ 0.9995 is barely identifiable from 12 s logs, and c / (1 − a) amplifies noise in c 1000× |
 | Robot | Point mass in 2-D | 32 spheres. Each box is grown by r on every axis, and the union bound runs over (sphere, box) pairs | A link is a volume. The union bound over pairs keeps the guarantee |
 | Constraint map | Linear in the state | Nonlinear FK, linearised: mean p(q + m), covariance J P Jᵀ | The guarantee holds only to first order. E2 measures it against real FK |
@@ -63,7 +63,7 @@ Fit on four logs, test on the fifth, rotating through all five. A Gaussian puts 
 
 - **The model is slightly conservative on every joint** of logs it didn't see, which is the safe side for a risk bound.
 - **Uncertainty grows slowly:** from a known start, the std reaches about 40% of its steady value in 1 s, 80% in 5 s and 95% in 10 s (time constant 1/(1 − a²) ≈ 5 s).
-- **Joint 7 dominates,** at 35 mrad: its friction dead band is 10× the other joints.
+- **Joint 7 dominates,** at 35 mrad, 10× the other joints. In simulation this comes from its low gain (Kp = 5) against the 0.2 Nm URDF joint friction, which gives a dead band.
 
 ## E2: is the bound an upper bound? (eqs. 38–40)
 
@@ -114,7 +114,7 @@ Hand paths of trial 0 per row: [simple](figures/fig_e3_paths.png), [cluttered](f
 **Different from the paper:**
 - **Safety costs little time.** Path duration stays at 8–11 s for every row (the paper: 27 → 40 s). A 7-DoF arm can bend around obstacles with little extra motion.
 - **Time per node grows only 1.1–1.5× from the simple to the cluttered scene** (the paper: 3–4×). With the risk vectorised over spheres × boxes, forward kinematics dominates the cost. The absolute times (86–343 ms per node) come from 14 parallel workers on a loaded machine, so only the ratios are meaningful.
-- **The FR3's own tracking noise hardly matters.** It's 1–3 mm at the hand, so with process noise alone every row is safe 10/10 in single executions. Nominal RRT's true collision rate is still 7–10%, which only the Monte Carlo rate shows.
+- **The arm's tracking noise hardly matters** (as simulated). It's 1–3 mm at the hand, so with process noise alone every row is safe 10/10 in single executions. Nominal RRT's true collision rate is still 7–10%, which only the Monte Carlo rate shows.
 
 ## E5: uncertain obstacles (paper Sec. VI-C)
 
@@ -149,7 +149,7 @@ The goal pose is the end-effector pose of the goal configuration. The scene is t
 ## Findings
 
 1. **CC-RRT carries over to a 7-DoF arm.** With a sphere model, an identified tracking-error model and linearised FK, every qualitative result of the paper's Sec. VI is reproduced (E3–E5), and the bound never failed against real FK (E2).
-2. **On the FR3, obstacle uncertainty matters far more than tracking noise.** Tracking error is 1–3 mm at the hand, so a 1 cm perception error raises Nominal RRT's collision rate from 0.07–0.10 to about 0.6. On an accurate arm, chance constraints mainly protect against perception error. So P_c (eqs. 6–7), the crudest part of the model, matters most, and it should come from the perception system (Stage 3).
+2. **On the (simulated) FR3, obstacle uncertainty matters far more than tracking noise.** Tracking error is 1–3 mm at the hand, so a 1 cm perception error raises Nominal RRT's collision rate from 0.07–0.10 to about 0.6. On an accurate arm, chance constraints mainly protect against perception error. So P_c (eqs. 6–7), the crudest part of the model, matters most, and it should come from the perception system (Stage 3).
 3. **Safety is nearly free here.** Under perception uncertainty, Online 0.99 paths are about 2–2.5 s longer than Nominal ones (8–9 s), against 46% longer paths in the paper.
 4. **The per-face bound is exact for one face and about 8× conservative at corners** (E2). Offline's even split is much more conservative again (E3–E4). A tighter bound for corners and narrow gaps is the obvious improvement.
 5. **Single-execution success hides risk.** Nominal RRT passed 10/10 executions under process noise while colliding in 7–10% of Monte Carlo runs. Success out of 10 trials is not a safety measure, and a Monte Carlo rate or a bound should be reported instead.
@@ -157,7 +157,7 @@ The goal pose is the end-effector pose of the goal configuration. The scene is t
 
 ## Limitations
 
-- **Simulation only.** The noise model is identified from real logs, but no CC-RRT path has been executed in Gazebo or on the robot yet (step 2.8).
+- **Simulation only.** The noise model is identified from Gazebo tracking logs with this project's PD controller and its 0.2 Nm URDF joint friction, not from the real FR3. Franka's own controller tracks more tightly, so the real tracking noise is probably smaller still, but that is untested. No CC-RRT path has been executed yet, in Gazebo or on a robot (step 2.8).
 - **The obstacle uncertainty (1 cm, 15 mm) is assumed,** not measured from a perception system.
 - **Small samples:** 10 trials per row, and one random scene per experiment.
 - **The tracking-error model is per joint (diagonal A)** and independent of speed and payload. The logs cover only five trajectories at one speed.
